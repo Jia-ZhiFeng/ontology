@@ -1,6 +1,6 @@
 # 信审本体 MVP
 
-数据链路：PostgreSQL → 数据剖析 → LLM 候选本体 → 人工审核 → NebulaGraph TBox/ABox → 图查询。
+数据链路：PostgreSQL → 数据剖析 → LLM 候选本体 → 人工审核 → 图数据库 TBox/ABox → 图查询。Windows 原生运行使用 Neo4j，原有 Linux 部署仍可使用 NebulaGraph。
 
 当前业务结构已合并《信审本体PRD》v1.1，覆盖自然人、经销商、车辆、贷款申请单、征信报告、外部存量负债、风险评估报告、反欺诈报告和电核记录。借款人、担保人、共借人统一建模为自然人与具体贷款申请之间的角色关系。
 
@@ -40,29 +40,28 @@ ABox 类型化 VID、稳定关系 rank 和安全迁移规则见 `PERSONAL_CREDIT
 草稿、审核、批准、发布和受控回滚流程见 `PERSONAL_CREDIT_ONTOLOGY_VERSION_WORKFLOW.md`。
 PostgreSQL 一致性快照、目录驱动字段校验、阶段性 NULL 和同步门禁见 `PERSONAL_CREDIT_DATA_QUALITY.md`。
 已发布图谱的服务端检索、1–3 hops、模式筛选、分页与截断语义见 `PERSONAL_CREDIT_GRAPH_QUERY.md`。
-Windows CMD 一键启动、WSL2 数据库、独立本地配置与数据目录见 `WINDOWS_LOCAL_RUNTIME.md`。可选 Docker Compose 的旧部署说明见 `DOCKER_RUNTIME_RELIABILITY.md`。
+Windows CMD 一键启动、免安装 PostgreSQL / Neo4j、独立本地配置与数据目录见 `WINDOWS_LOCAL_RUNTIME.md`。可选 Docker Compose 的旧部署说明见 `DOCKER_RUNTIME_RELIABILITY.md`。
 发布模型、审核、数据库覆盖和图谱规模的统一统计源见 `personal_credit_release_metrics.json`；文档统计一致性由自动化测试保护。
 
 ## 启动
 
-Windows 默认使用 CMD 一键启动，不依赖 Docker Desktop 或 Docker Compose。需要 Python 3.10+ 和独立的 Ubuntu 24.04 WSL2；本机已安装的环境可直接使用。
+Windows 使用 CMD 一键启动，只需 Windows x64 和 Python 3.10+。数据库、Java 和 Python 服务均以普通用户进程运行，无需管理员权限、Docker、WSL 或虚拟机。
 
 ```cmd
 start.cmd
 ```
 
-- 也可双击根目录 `start.cmd`。首次自动准备 Python 依赖、WSL PostgreSQL 16 / NebulaGraph 3.8、独立业务数据库和确定性本体基线，之后等待健康检查通过再打开工作台。
-- `stop.cmd` 正常停止本项目服务并保留数据；`status.cmd` 显示运行状态；`scripts/setup-windows.cmd` 可提前只准备依赖。
+- 也可双击根目录 `start.cmd`。首次自动准备 Python 依赖、校验并解压 PostgreSQL 16 / Neo4j Community 5.26 LTS / Java 21，初始化独立数据库并发布确定性本体基线，健康检查通过后打开工作台。
+- `stop.cmd` 正常关闭本项目服务并保留数据；`status.cmd` 显示四个服务状态；`scripts/setup-windows.cmd` 可提前准备依赖。
+- 个人信审 Agent 工作台：http://127.0.0.1:8080/credit-review.html
 - 本体建模后台：http://127.0.0.1:8080
-- 个人信审 Agent 工作台（主界面）：http://127.0.0.1:8080/credit-review.html
-- 旧版信审流程工作台（兼容入口）：http://127.0.0.1:8080/workbench.html
+- 兼容工作台：http://127.0.0.1:8080/workbench.html
 - 后端 API：http://127.0.0.1:8000/docs
-- PostgreSQL：127.0.0.1:5433
-- NebulaGraph：127.0.0.1:9669
+- PostgreSQL：127.0.0.1:5433；Neo4j Bolt：127.0.0.1:7687。
 
-本地配置由启动器生成至 `.env.local`，从既有 `.env` 继承业务设置后切换为本机地址、独立凭据与本机会话，原 `.env` 不被修改。数据库和图谱保存在 WSL Linux 文件系统，原 Docker 数据卷不会被读取、覆盖或自动迁移。详细说明见 `WINDOWS_LOCAL_RUNTIME.md`。
+本地配置在 `.env.local`，默认 `GRAPH_BACKEND=neo4j`；程序包、日志和持久化数据位于 `.runtime`，均已被 Git 忽略。启动器不安装系统服务，不修改系统 PATH。重复启动复用本项目进程，端口冲突明确报错。详细使用、备份和旧环境兼容说明见 `WINDOWS_LOCAL_RUNTIME.md`。
 
-原 Compose 文件作为可选部署方式保留，仍可使用 `docker compose up -d --build --wait`。它使用 `.env` 和原 Docker 数据卷，不能与本地运行环境同时占用相同端口；不要在需要保留数据时执行 `docker compose down -v`。
+既有 `.env.local` 不会被自动覆盖。仍配置为 Nebula 的旧环境继续走旧启动路径；切换引擎前须确认数据迁移方式。原 Compose 文件仅保留为旧部署选择，Windows 原生启动不会调用它们，也不会读取或迁移其数据卷。
 
 ## 访问与隐私
 
@@ -160,7 +159,7 @@ curl -H "X-API-Key: <MVP_API_KEY>" http://localhost:8000/api/kg/stats
 ## 本地回归测试
 
 ```bash
-PYTHONPATH=backend python -m unittest discover -s backend/tests
+PYTHONPATH=backend PYTHONUTF8=1 python -m unittest discover -s backend/tests
 node frontend/layout.test.js
 node frontend/workbench.test.js
 node frontend/credit-review.test.js

@@ -1,8 +1,8 @@
-# Windows CMD 本地运行
+# Windows 原生本地运行
 
-默认入口为根目录 `start.cmd`，不调用 Docker。PostgreSQL 16 和 NebulaGraph 3.8.0 在独立的 Ubuntu WSL2 中直接运行；FastAPI 和静态页面服务在 Windows 的项目 Python 虚拟环境中运行。
+根目录 `start.cmd` 统一运行 Python 后端、页面服务、PostgreSQL 和 Neo4j Community。所有组件均为普通用户进程，不使用 Docker、WSL、虚拟机或 Windows 服务，不要求管理员权限。所需系统条件是 Windows x64 与 Python 3.10+。
 
-## 使用
+## 启动、状态与停止
 
 ```cmd
 start.cmd
@@ -10,89 +10,95 @@ status.cmd
 stop.cmd
 ```
 
-也可以双击这些文件。启动完成后自动打开个人信审工作台。`status.cmd` 输出各服务状态；`stop.cmd` 先正常关闭页面和后端，再停止本项目数据库与 WSL 保活进程，不关闭整个 WSL 发行版，也不删除数据。
-
-自动化或不希望打开浏览器时：
+双击 `start.cmd` 会在所有健康检查通过后打开工作台。自动化调用可使用：
 
 ```cmd
 start.cmd --no-browser --no-pause
 stop.cmd --no-pause
 ```
 
-旧的 `scripts/start-windows.cmd` 和 `scripts/stop-windows.cmd` 已转到同一个本地运行入口。`scripts/setup-windows.cmd` 可以提前准备依赖，完成后仍需 `start.cmd` 启动服务。
+`scripts/setup-windows.cmd` 只准备依赖与空数据库，不启动工作台。旧的 `scripts/start-windows.cmd` / `stop-windows.cmd` 仍指向统一入口。
 
 ## 首次准备
 
-需要 Windows x64、Python 3.10+、WSL2 和独立的 Ubuntu 24.04（不能使用 Docker Desktop 自带的发行版）。这台开发电脑已具备 Python 和 Ubuntu-24.04 WSL2。新电脑缺少 WSL 时，先在管理员终端执行并按系统要求重启：
+首次需要联网下载固定版本的便携包，使用代码中固定的官方 SHA-256 校验后解压：
 
-```cmd
-wsl --install -d Ubuntu-24.04
-```
+| 组件 | 固定版本 | 来源 |
+|---|---|---|
+| PostgreSQL | 16.16 | EDB Windows binaries ZIP |
+| Neo4j Community | 5.26.34 LTS | Neo4j Windows ZIP |
+| Java | Azul Zulu OpenJDK 21.0.13.1 | Azul Windows x64 ZIP |
 
-首次启动需要联网下载 Python 依赖、Ubuntu PostgreSQL 16 软件包和官方 NebulaGraph 发布包。NebulaGraph 归档使用代码中固定的 SHA-256 校验，安装到 WSL `/opt/credit-ontology-mvp/nebula-3.8.0`。后续启动复用本地依赖，不要求 Docker 和外部模型在线。
+依赖仅写入项目 `.venv` 与 `.runtime`。启动器不运行安装程序、不修改注册表或系统环境变量。Java 路径仅注入本项目子进程。
 
-启动器自动执行：
+启动顺序：
 
-1. 创建或复用 `.venv`，补齐 `backend/requirements.txt` 的依赖。
-2. 首次生成 `.env.local`，从既有 `.env`（不存在时使用 `.env.example`）继承业务设置。
-3. 启动 WSL 保活进程和本项目专用 PostgreSQL、Nebula Meta/Storage/Graph。
-4. 仅在空业务数据库中导入仓库种子；按记录应用结构迁移 002、005；不自动导入额外手测数据集 003、004、006。
-5. 等待 Nebula Storage `ONLINE`，首次轮换 root 凭据、初始化图空间。空图首次通过现有审核/发布门禁发布确定性基线；已有版本和图数据不被重新发布或覆盖。
-6. 启动后端、校验映射，启动页面服务，全部就绪后打开浏览器。
+1. 创建或复用 Python 虚拟环境，补齐固定版本依赖。
+2. 首次生成 `.env.local` 和随机本机凭据；已有配置保持不变。
+3. 准备 PostgreSQL 数据目录、Neo4j 配置与 Java 停止监听入口，启动两个数据库。
+4. 仅为空业务数据库导入仓库种子；按记录应用结构迁移 002、005，不自动导入额外手测数据集。
+5. 启动后端；空图库通过原有审核与发布门禁发布本体基线，校验 ABox–TBox 映射。
+6. 启动页面服务，健康检查通过后打开浏览器。
 
-重复启动会复用已就绪的项目进程。端口被其他应用占用时明确报错，不结束无关进程。启动失败时尽量只停止本轮新增进程，数据和日志保留。
+已有业务结构、活动版本和图库不会被重新初始化。端口被无关进程占用时启动失败，不接管或结束无关进程。失败时仅清理本轮新启动的项目服务，保留数据和日志。
 
 ## 地址
 
-| 服务 | 地址 |
+| 服务 | 本机地址 |
 |---|---|
-| 个人信审 Agent 工作台 | http://127.0.0.1:8080/credit-review.html |
+| 个人信审工作台 | http://127.0.0.1:8080/credit-review.html |
 | 本体建模后台 | http://127.0.0.1:8080 |
 | 兼容工作台 | http://127.0.0.1:8080/workbench.html |
-| 后端 API | http://127.0.0.1:8000/docs |
+| API 文档 | http://127.0.0.1:8000/docs |
 | PostgreSQL | 127.0.0.1:5433 |
-| NebulaGraph | 127.0.0.1:9669 |
+| Neo4j Bolt | bolt://127.0.0.1:7687 |
 
-Web、PostgreSQL 和 Nebula HTTP 状态端口绑定 loopback；Nebula RPC 运行在 WSL 网络空间，Windows 应用通过本机转发访问，并启用密码认证。部分 WSL2 环境只转发 Nebula 的 IPv6 端口，启动器会按需增加仅监听 `127.0.0.1` 的 IPv4→IPv6 桥接进程，不修改系统端口代理或防火墙。本地页面服务直接提供 `frontend` 文件，不依赖 Nginx；浏览器通过已有 CORS 和 HttpOnly 本机会话访问 8000 端口。
+所有监听地址均限制为 loopback。Neo4j HTTP/HTTPS 管理端口默认关闭，图谱通过项目页面查看；Bolt 密码认证保持开启。外部模型和业务供应商的启用方式沿用原有安全边界。
 
-## 配置与数据
+## 配置、数据和备份
 
-- `.env.local`：本地唯一配置源，包含本机地址、业务模式和私密凭据，已被 Git 忽略。默认 `MVP_AUTH_MODE=local_session`、`MVP_LOCAL_SESSION_TRUST_PROXY=false`，匿名旁路关闭。占位或默认数据库口令会替换为随机值；既有有效模型管理加密设置和 MVP Key 尽量继承。
-- `MVP_WSL_DISTRO`：默认 `Ubuntu-24.04`。其他发行版必须自行提供兼容的 PostgreSQL 16 与 Python 运行环境；自动安装流程按 Ubuntu 24.04 验证。
-- `MVP_LOCAL_INSTANCE_ID`：区分项目实例。已初始化后不要随意修改。
-- `NEBULA_REQUEST_TIMEOUT_MS`：图数据库连接和请求超时，默认 10000 毫秒，可配置范围 1000–60000 毫秒。数据库访问在后台线程执行，慢查询不会占用 API 事件循环。
-- `.runtime/state.json`：本项目进程 PID、Windows 创建时间、停止标记和非敏感运行状态；不保存数据库/模型口令。创建时间校验防止 PID 被复用后误停无关进程。
-- `.runtime/logs/backend.log`、`frontend.log`、`wsl-setup.log`、`launcher.log`：页面、后端、数据库准备及启动器诊断日志；按需桥接的日志在 `graph-bridge.log`。
-- WSL `/var/lib/credit-ontology-mvp/<实例ID>/postgres`：独立 PostgreSQL 数据，不使用发行版默认 main 集群。
-- WSL `/var/lib/credit-ontology-mvp/<实例ID>/nebula`：图谱数据、配置、日志和 PID。实际目录可用 `status.cmd` 查询。
+- `.env.local`：本地配置和私密凭据。Windows 默认 `GRAPH_BACKEND=neo4j`、`MVP_AUTH_MODE=local_session`，匿名旁路关闭。
+- `NEO4J_URI`：默认 `bolt://127.0.0.1:7687`；原生启动器只允许本机 Bolt。
+- `NEO4J_USER` / `NEO4J_DATABASE`：本地 Community 实例均为 `neo4j`。
+- `NEO4J_NAMESPACE`：默认 `credit_ontology`，用于隔离不同图谱的稳定 VID 和关系；有数据后不可随意更改。
+- `.runtime/packages`：便携数据库与 Java 程序。
+- `.runtime/data/postgres`：PostgreSQL 数据。
+- `.runtime/data/neo4j`：Neo4j 数据和事务日志。
+- `.runtime/neo4j-conf`：本项目 Neo4j 配置；启动器管理端口、路径与内存参数。
+- `.runtime/state.json`：项目进程 PID、创建时间、配置摘要与运行模式，不保存口令。
+- `.runtime/logs`：`postgres.log`、`neo4j.log`、`backend.log`、`frontend.log`、`launcher.log` 与 Neo4j 内部日志。
 
-修改 `.env.local` 后先执行 `stop.cmd`，再运行 `start.cmd`。已经运行的后端不会自动读取磁盘上的新配置。已有数据库口令不能只改配置文件；应按数据库正常口令轮换流程处理。NebulaGraph 3.8 的密码最长 24 个字符，启动器为新图数据库生成 24 字符随机值。
+上述运行数据均被 Git 忽略，不提交或推送。备份时先正常执行 `stop.cmd`，再备份 `.env.local` 和 `.runtime/data`；只复制源码不包含数据库数据。
 
-停止 WSL PostgreSQL 前会核对可执行文件、进程用户与数据目录，并通过 Linux pidfd 向已验证的进程发送停止信号；遗留 PID 文件和 PID 复用不会授权停止无关进程。
+修改配置后先停止再启动。数据库已初始化后，不能只改配置文件中的密码；必须执行相应数据库的正常密码轮换。Neo4j 初始密码仅在启动器新建的空数据目录中通过本机连接设置，已有图库不会自动重置密码。
 
-## 八 Action 验收
+## 正常关闭
 
-本地入口复用既有安全边界，不会自动把外部服务切为沙箱。合成业务验收要求 `.env.local` 的以下四项均为 `sandbox`：
+`stop.cmd` 依次关闭页面、后端、Neo4j 和 PostgreSQL。PostgreSQL 使用 `pg_ctl -m fast` 正常停止；Neo4j 通过 Java 文件监听器触发 JVM shutdown hooks，等待事务与存储正常关闭。启动器按 PID 与进程创建时间验证所有权。
 
-```dotenv
-CREDIT_PROVIDER_MODE=sandbox
-CREDIT_CONSENT_MODE=sandbox
-FRAUD_PROVIDER_MODE=sandbox
-PHONE_TASK_DISPATCH_MODE=sandbox
-```
+数据库关闭超时不会被强制杀死；运行记录与数据保留，应查看日志后再次执行 `stop.cmd`。重复启动会复用健康的项目进程。
 
-重启后执行：
+## 图数据库兼容
+
+Neo4j 与 Nebula 共用本体发布、映射校验、稳定类型化 VID、关系 rank、分页、搜索和 1–3 hops 遍历的业务逻辑，存储读写由各自适配层实现。现有 Action 与前端接口继续使用。
+
+`GET /api/health` 在 Neo4j 模式返回 `graph_backend=neo4j` 与 `neo4j` 状态；历史字段 `nebulagraph` 暂保留为图存储健康状态别名，兼容旧客户端。
+
+旧 Nebula 适配与 WSL/Compose 部署配置继续保留，默认配置文件仍兼容旧部署；原生启动器新建的 `.env.local` 显式选择 Neo4j。两套存储相互独立，不自动迁移旧 Nebula 数据。需要迁移时应从既有业务数据库和已发布本体重建图谱并校验映射。
+
+## 验证
+
+Windows 回归测试应统一 UTF-8，避免中文错误信息在子进程管道中按 GBK 解码：
 
 ```cmd
-.venv\Scripts\python.exe scripts\action_chain_uat.py prepare
-.venv\Scripts\python.exe scripts\action_chain_uat.py run
-.venv\Scripts\python.exe scripts\action_chain_uat.py status
+set PYTHONPATH=backend
+set PYTHONUTF8=1
+.venv\Scripts\python.exe -m unittest discover -s backend/tests
+node frontend/layout.test.js
+node frontend/workbench.test.js
+node frontend/credit-review.test.js
 ```
 
-验收脚本直接通过 psycopg 连接本地数据库、通过工作流 API 执行业务 Action，已去掉 Docker CLI 依赖。它读取启动器记录的运行模式，并拒绝磁盘配置与运行中配置不一致的情况。
+`test_neo4j_integration.py` 是显式启用的真实引擎回归：设置 `NEO4J_TEST_URI`、`NEO4J_TEST_PASSWORD` 后执行。每项使用随机 namespace，并在结束时清理；不修改业务图库。
 
-## 与旧 Docker 环境的关系
-
-旧 `.env`、Compose 文件和 Docker 数据卷保留，可继续作为另一套部署。两套环境的数据独立；本次不会自动迁移旧 Docker 中的业务记录、模型配置或本体历史。需要原有数据时应先从旧 PostgreSQL 备份并恢复到本地集群，再通过已发布本体重建/同步图谱；不要将 Linux 数据目录直接复制到不同版本的数据库中。
-
-两套环境不能同时占用相同的 Web/Nebula 端口。`stop.cmd` 只停止本地运行环境；旧 Docker 容器仍由原部署工具管理。
+八 Action 合成验收仍使用 `scripts/action_chain_uat.py`。四个供应商/授权模式须显式设置为 `sandbox` 并重启后再执行；原生启动器不会自动打开沙箱或真实外部服务。详见 `ACTION_CHAIN_UAT_GUIDE.md`。

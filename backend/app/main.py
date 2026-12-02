@@ -151,6 +151,10 @@ async def lifespan(_app:FastAPI):
         return OntologyProposal.model_validate(version_repository.get(version)["proposal"])
 
     def nebula_factory():
+        from .core.config import GRAPH_BACKEND
+        if GRAPH_BACKEND == "neo4j":
+            from .kg.neo4j import configured_neo4j
+            return configured_neo4j()
         return NebulaGraphService(
             NEBULA_HOST,NEBULA_PORT,NEBULA_USER,NEBULA_PASSWORD,NEBULA_SPACE
         )

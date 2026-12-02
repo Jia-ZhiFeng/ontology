@@ -191,7 +191,13 @@ from ..action.workflow import (
 router=APIRouter()
 logger=logging.getLogger(__name__)
 def postgres(): return PostgresService(POSTGRES_HOST,POSTGRES_PORT,POSTGRES_DATABASE,POSTGRES_USER,POSTGRES_PASSWORD)
-def nebula(): return NebulaGraphService(NEBULA_HOST,NEBULA_PORT,NEBULA_USER,NEBULA_PASSWORD,NEBULA_SPACE)
+def nebula():
+    # Keep this dependency entry point for existing Actions and deployments.
+    from ..core.config import GRAPH_BACKEND
+    if GRAPH_BACKEND == "neo4j":
+        from ..kg.neo4j import configured_neo4j
+        return configured_neo4j()
+    return NebulaGraphService(NEBULA_HOST,NEBULA_PORT,NEBULA_USER,NEBULA_PASSWORD,NEBULA_SPACE)
 version_store=OntologyVersionRepository(postgres())
 ontology_git=OntologyGitRepository(postgres())
 _ACTION_ONTOLOGY_VERSION_OVERRIDE:ContextVar[str|None]=ContextVar(
@@ -1991,7 +1997,12 @@ def health():
             n=nebula()
             nebulagraph=n.ping()
         except Exception: nebulagraph=False
-        return {"status":"ok" if postgresql and nebulagraph else "degraded","postgresql":postgresql,"nebulagraph":nebulagraph}
+        result={"status":"ok" if postgresql and nebulagraph else "degraded","postgresql":postgresql,"nebulagraph":nebulagraph}
+        from ..core.config import GRAPH_BACKEND
+        if GRAPH_BACKEND == "neo4j":
+            # nebulagraph remains a compatibility alias for existing clients.
+            result.update(graph_backend="neo4j", neo4j=nebulagraph)
+        return result
     finally:
         if n: n.close()
 

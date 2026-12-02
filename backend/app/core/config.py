@@ -13,6 +13,15 @@ NEBULA_USER=os.getenv("NEBULA_USER","root")
 NEBULA_PASSWORD=os.getenv("NEBULA_PASSWORD","nebula")
 NEBULA_SPACE=os.getenv("NEBULA_SPACE","credit_ontology")
 NEBULA_REQUEST_TIMEOUT_MS=max(1000,min(int(os.getenv("NEBULA_REQUEST_TIMEOUT_MS","10000")),60000))
+GRAPH_BACKEND=os.getenv("GRAPH_BACKEND","nebula").strip().lower()
+if GRAPH_BACKEND not in {"nebula", "neo4j"}:
+    raise ValueError("GRAPH_BACKEND must be nebula or neo4j")
+NEO4J_URI=os.getenv("NEO4J_URI","bolt://127.0.0.1:7687")
+NEO4J_USER=os.getenv("NEO4J_USER","neo4j")
+NEO4J_PASSWORD=os.getenv("NEO4J_PASSWORD","")
+NEO4J_DATABASE=os.getenv("NEO4J_DATABASE","neo4j")
+NEO4J_NAMESPACE=os.getenv("NEO4J_NAMESPACE","credit_ontology")
+
 CORS_ORIGINS=os.getenv(
     "CORS_ORIGINS",
     "http://localhost:8080,http://127.0.0.1:8080,"

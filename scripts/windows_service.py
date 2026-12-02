@@ -25,14 +25,17 @@ def watch_stop(stop_file, shutdown):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("role", choices=("backend", "frontend", "graph-bridge"))
+    parser.add_argument("role", choices=("backend", "frontend", "graph-bridge", "postgres", "neo4j"))
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--stop-file", required=True, type=Path)
     parser.add_argument("--instance", required=True)
     args = parser.parse_args()
     if not args.stop_file.resolve().is_relative_to((ROOT / ".runtime").resolve()):
         parser.error("Stop file must be inside the project runtime directory")
-    if args.role == "graph-bridge":
+    if args.role in {"postgres", "neo4j"}:
+        from windows_native import serve_database
+        serve_database(args.role, args.stop_file)
+    elif args.role == "graph-bridge":
         class BridgeHandler(socketserver.BaseRequestHandler):
             def handle(self):
                 try:

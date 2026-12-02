@@ -1,4 +1,4 @@
-"""One-command Windows runtime: WSL databases and native Python servers.
+"""One-command Windows runtime: portable PostgreSQL, Neo4j and Python servers.
 
 The launcher uses only the standard library until it has prepared .venv.
 It never starts Docker, modifies .env, or stops an unrelated process.
@@ -142,16 +142,19 @@ def generate_local_config():
         "MVP_LOCAL_SESSION_ALLOWED_ORIGINS": "http://localhost:8080,http://127.0.0.1:8080",
         "MVP_LOCAL_INSTANCE_ID": hashlib.sha256(str(ROOT).casefold().encode()).hexdigest()[:12],
         "MVP_WSL_DISTRO": "Ubuntu-24.04",
+        "GRAPH_BACKEND": "neo4j", "NEO4J_URI": "bolt://127.0.0.1:7687",
+        "NEO4J_USER": "neo4j", "NEO4J_DATABASE": "neo4j", "NEO4J_NAMESPACE": "credit_ontology",
     })
     for key, defaults in {
         "MVP_API_KEY": {"", "replace-with-a-long-random-token"},
         "POSTGRES_PASSWORD": {"", "credit123"},
         "NEBULA_PASSWORD": {"", "nebula"},
         "MVP_LOCAL_SESSION_SECRET": {""},
+        "NEO4J_PASSWORD": {"", "neo4j"},
     }.items():
         if values.get(key, "") in defaults or (key == "MVP_API_KEY" and len(values.get(key, "")) < 32):
             values[key] = secrets.token_urlsafe(18 if key == "NEBULA_PASSWORD" else 36)
-    text = "# Generated native Windows + WSL runtime. Original .env is unchanged.\n"
+    text = "# Generated local Windows runtime. Original .env is unchanged.\n"
     text += "# Stop with stop.cmd before changing ports, credentials or WSL distro.\n"
     # dotenv single-quoted values avoid interpolation and preserve Unicode roles.
     for key, value in values.items():
@@ -183,6 +186,15 @@ def load_local_config(*, validate=True):
         raise RuntimeFailure("本机直接运行时请设置 MVP_LOCAL_SESSION_TRUST_PROXY=false。")
     if len(values.get("MVP_LOCAL_SESSION_SECRET", "").encode()) < 32:
         raise RuntimeFailure(".env.local 中的本机会话签名密钥至少需要 32 字节。")
+    if values.get("GRAPH_BACKEND", "nebula") == "neo4j":
+        from windows_native import validate_config
+        try:
+            validate_config(values)
+        except ValueError as error:
+            raise RuntimeFailure(str(error)) from error
+        if not values.get("POSTGRES_PASSWORD") or any(c in values["POSTGRES_PASSWORD"] for c in "\r\n\0"):
+            raise RuntimeFailure("POSTGRES_PASSWORD 必须是非空单行值。")
+        return values
     if values.get("NEBULA_USER") != "root":
         raise RuntimeFailure("本地 NebulaGraph 初始化需要 NEBULA_USER=root。")
     if len(values.get("NEBULA_PASSWORD", "")) > 24:
@@ -324,6 +336,15 @@ def bootstrap_database(values):
 
 
 def prepare_graph(values, initialized):
+    if values.get("GRAPH_BACKEND", "nebula") == "neo4j":
+        from app.kg.neo4j import configured_neo4j
+        graph = configured_neo4j()
+        try:
+            graph.ensure_schema()
+            wait_for_graph_schema(graph)
+        finally:
+            graph.close()
+        return
     from nebula3.Config import Config
     from nebula3.gclient.net import ConnectionPool
     from app.kg.nebula import NebulaGraphService
@@ -436,7 +457,13 @@ def port_free(port):
         return probe.connect_ex(("127.0.0.1", port)) != 0
 
 
-def service_health(role, values):
+def service_health(role, values, *, initialize=False):
+    if role in {"postgres", "neo4j"}:
+        from windows_native import postgres_health, graph_health
+        try:
+            return postgres_health(values) if role == "postgres" else graph_health(values, initialize=initialize)
+        except Exception:
+            return False
     if role == "graph-bridge":
         try:
             with socket.create_connection(("127.0.0.1", int(values["NEBULA_PORT"])), timeout=1):
@@ -481,7 +508,11 @@ def start_server(role, values, state):
         if service_health(role, values):
             return False
         raise RuntimeFailure(f"已有 {role} 进程尚未就绪，请先运行 stop.cmd 并检查日志。")
-    port = int(values["NEBULA_PORT"]) if role == "graph-bridge" else 8000 if role == "backend" else 8080
+    if role in {"postgres", "neo4j"}:
+        from windows_native import validate_config
+        port = int(values["POSTGRES_PORT"]) if role == "postgres" else validate_config(values)
+    else:
+        port = int(values["NEBULA_PORT"]) if role == "graph-bridge" else 8000 if role == "backend" else 8080
     if not port_free(port):
         raise RuntimeFailure(f"端口 {port} 被其他进程占用；启动器不会结束该进程。")
     nonce = secrets.token_hex(12)
@@ -490,20 +521,33 @@ def start_server(role, values, state):
     environment.update(values)
     environment.update(PYTHONPATH=str(ROOT / "backend"), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     (RUNTIME / "logs").mkdir(parents=True, exist_ok=True)
+    process_options = {
+        "creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+    }
     with (RUNTIME / "logs" / f"{role}.log").open("ab", buffering=0) as log:
         process = subprocess.Popen([
             str(VENV_PYTHON), "-u", str(ROOT / "scripts/windows_service.py"), role,
             "--port", str(port), "--stop-file", str(stop_file),
             "--instance", values["MVP_LOCAL_INSTANCE_ID"],
         ], cwd=ROOT, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
+            **process_options)
     stamp = process_stamp(process.pid)
     if not stamp:
         raise RuntimeFailure(f"{role} 进程未能启动，请查看 .runtime/logs/{role}.log。")
     state["services"][role] = {"pid": process.pid, "stamp": stamp, "stop_file": str(stop_file)}
     save_json(STATE_FILE, state)
-    deadline = time.monotonic() + 60
-    while not service_health(role, values):
+    deadline = time.monotonic() + (150 if role in {"postgres", "neo4j"} else 60)
+    while True:
+        if role in {"postgres", "neo4j"} and stop_file.with_suffix(".child.json").exists():
+            child = json.loads(stop_file.with_suffix(".child.json").read_text(encoding="utf-8"))
+            if child.get("stop_file") != str(stop_file) or not service_owned(child):
+                raise RuntimeFailure(f"{role} 数据库进程未能保持运行，请检查日志。")
+            # Track the real database process rather than its Python launcher;
+            # a closed launcher must not lose ownership of a live database.
+            state["services"][role] = child
+            save_json(STATE_FILE, state)
+        if service_health(role, values, initialize=role == "neo4j"):
+            break
         if process.poll() is not None or time.monotonic() >= deadline:
             raise RuntimeFailure(f"{role} 未能就绪，请查看 .runtime/logs/{role}.log。")
         time.sleep(0.5)
@@ -519,9 +563,14 @@ def stop_server(role, state):
         if stop_file.parent != RUNTIME.resolve() or not re.fullmatch(rf"{role}-[a-f0-9]{{24}}\.stop", stop_file.name):
             raise RuntimeFailure("停止标记路径无效，拒绝操作。")
         stop_file.touch()
-        deadline = time.monotonic() + 45
+        if role == "postgres":
+            from windows_native import stop_postgres
+            stop_postgres(record["pid"])
+        deadline = time.monotonic() + (90 if role in {"postgres", "neo4j"} else 45)
         while service_owned(record) and time.monotonic() < deadline:
             time.sleep(0.25)
+        if service_owned(record) and role in {"postgres", "neo4j"}:
+            raise RuntimeFailure(f"{role} 仍在正常关闭，已保留进程和数据；请查看日志后再次运行 stop.cmd。")
         if service_owned(record):
             say(f"{role} 正常退出超时，将结束已核实的项目进程。")
             subprocess.run(["taskkill.exe", "/PID", str(record["pid"]), "/T", "/F"], capture_output=True, timeout=15)
@@ -531,6 +580,8 @@ def stop_server(role, state):
         if service_owned(record):
             raise RuntimeFailure(f"无法停止 {role}，已保留运行状态。")
         stop_file.unlink(missing_ok=True)
+        if role in {"postgres", "neo4j"}:
+            stop_file.with_suffix(".child.json").unlink(missing_ok=True)
     state["services"].pop(role, None)
 
 
@@ -575,7 +626,14 @@ def start(values, *, open_browser):
     for role, port in (("backend", 8000), ("frontend", 8080)):
         if not service_owned(state["services"].get(role)) and not port_free(port):
             raise RuntimeFailure(f"端口 {port} 被其他进程占用，请先释放端口。")
-    state.update(instance_id=instance, distro=values["MVP_WSL_DISTRO"], configuration_digest=configuration_digest(values))
+    native = values.get("GRAPH_BACKEND", "nebula") == "neo4j"
+    if native:
+        from windows_native import validate_config
+        for role, port in (("postgres", int(values["POSTGRES_PORT"])), ("neo4j", validate_config(values))):
+            if not service_owned(state["services"].get(role)) and not port_free(port):
+                raise RuntimeFailure(f"端口 {port} 被其他进程占用；启动器不会接管或结束该进程。")
+    state.update(instance_id=instance, distro=values.get("MVP_WSL_DISTRO", "Ubuntu-24.04"),
+                 runtime_kind="native" if native else "wsl", configuration_digest=configuration_digest(values))
     state["runtime_modes"] = {key: values.get(key, "disabled") for key in (
         "CREDIT_PROVIDER_MODE", "CREDIT_CONSENT_MODE", "FRAUD_PROVIDER_MODE", "PHONE_TASK_DISPATCH_MODE",
     )}
@@ -583,12 +641,21 @@ def start(values, *, open_browser):
     new_databases = []
     original_roles = {role for role, record in state["services"].items() if service_owned(record)}
     try:
-        start_wsl_keeper(values, state)
-        say("[3/6] 准备并启动 WSL PostgreSQL / NebulaGraph（首次需要联网下载）...")
-        databases = call_wsl("start", values)
-        new_databases = databases.get("started", [])
-        ensure_graph_transport(values, state)
-        say("[4/6] 检查数据库、应用结构迁移并等待 Storage ONLINE...")
+        if native:
+            from windows_native import prepare
+            say("[3/6] 准备并启动 Windows PostgreSQL / Neo4j（无需管理员权限）...")
+            if not any(service_owned(state["services"].get(role)) for role in ("postgres", "neo4j")):
+                prepare(values)
+            start_server("postgres", values, state)
+            start_server("neo4j", values, state)
+            databases = {}
+        else:
+            start_wsl_keeper(values, state)
+            say("[3/6] 准备并启动 WSL PostgreSQL / NebulaGraph（首次需要联网下载）...")
+            databases = call_wsl("start", values)
+            new_databases = databases.get("started", [])
+            ensure_graph_transport(values, state)
+        say("[4/6] 检查数据库、应用结构迁移并准备图谱...")
         bootstrap_database(values)
         prepare_graph(values, databases.get("graph_initialized", False))
         say("[5/6] 启动 Windows 后端并校验已发布本体...")
@@ -635,6 +702,17 @@ def stop(values):
     save_json(STATE_FILE, state)
     if failures:
         raise RuntimeFailure("；".join(failures))
+    if state.get("runtime_kind") == "native" or (not state.get("runtime_kind") and values.get("GRAPH_BACKEND") == "neo4j"):
+        for role in ("neo4j", "postgres"):
+            try:
+                stop_server(role, state)
+            except Exception as error:
+                failures.append(str(error))
+        save_json(STATE_FILE, state)
+        if failures:
+            raise RuntimeFailure("；".join(failures))
+        say("本项目的页面、后端、Neo4j 和 PostgreSQL 已停止，数据已保留。")
+        return
     target = dict(values)
     if state.get("instance_id"):
         target["MVP_LOCAL_INSTANCE_ID"] = state["instance_id"]
@@ -647,6 +725,13 @@ def stop(values):
 
 def status(values):
     state = read_state()
+    if state.get("runtime_kind") == "native" or values.get("GRAPH_BACKEND") == "neo4j":
+        for role in ("postgres", "neo4j", "backend", "frontend"):
+            running = service_owned(state["services"].get(role)) and service_health(role, values)
+            say(f"{role:12} {'RUNNING' if running else 'STOPPED / NOT READY'}")
+        say("数据目录：" + str(RUNTIME / "data"))
+        say("日志目录：" + str(RUNTIME / "logs"))
+        return
     result = call_wsl("status", values)
     result["backend"] = service_owned(state["services"].get("backend")) and service_health("backend", values)
     result["frontend"] = service_owned(state["services"].get("frontend")) and service_health("frontend", values)
@@ -692,10 +777,14 @@ def main():
             elif arguments.command == "status":
                 status(values)
             else:
-                say("准备 Python 和 WSL 数据库依赖...")
-                result = call_wsl("prepare", values)
+                if values.get("GRAPH_BACKEND", "nebula") == "neo4j":
+                    from windows_native import prepare
+                    say("准备 Windows 便携数据库依赖...")
+                    prepare(values)
+                else:
+                    say("准备 Python 和 WSL 数据库依赖...")
+                    call_wsl("prepare", values)
                 say("依赖准备完成。运行 start.cmd 即可启动。")
-                say("WSL 数据目录：" + result["data_directory"])
         return 0
     except KeyboardInterrupt:
         say("操作已中断；可运行 stop.cmd 停止本项目服务。")
@@ -703,7 +792,7 @@ def main():
     except Exception as error:
         (RUNTIME / "logs").mkdir(parents=True, exist_ok=True)
         diagnostic = traceback.format_exc()
-        for key in ("POSTGRES_PASSWORD", "NEBULA_PASSWORD", "MVP_API_KEY", "MVP_LOCAL_SESSION_SECRET", "LLM_CONFIG_ENCRYPTION_KEY"):
+        for key in ("POSTGRES_PASSWORD", "NEBULA_PASSWORD", "MVP_API_KEY", "MVP_LOCAL_SESSION_SECRET", "LLM_CONFIG_ENCRYPTION_KEY", "NEO4J_PASSWORD"):
             secret = locals().get("values", {}).get(key)
             if secret:
                 diagnostic = diagnostic.replace(secret, "[redacted]")
