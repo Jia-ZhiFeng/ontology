@@ -521,8 +521,10 @@ def start_server(role, values, state):
     environment.update(values)
     environment.update(PYTHONPATH=str(ROOT / "backend"), PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     (RUNTIME / "logs").mkdir(parents=True, exist_ok=True)
+    # DETACHED_PROCESS disables CREATE_NO_WINDOW. With a venv redirector it
+    # can open a new console, whose closure would also terminate the service.
     process_options = {
-        "creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+        "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
     }
     with (RUNTIME / "logs" / f"{role}.log").open("ab", buffering=0) as log:
         process = subprocess.Popen([
