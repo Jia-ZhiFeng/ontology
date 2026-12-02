@@ -2,6 +2,49 @@
 
 数据链路：PostgreSQL → 数据剖析 → LLM 候选本体 → 人工审核 → 图数据库 TBox/ABox → 图查询。Windows 原生运行使用 Neo4j，原有 Linux 部署仍可使用 NebulaGraph。
 
+## Windows 快速开始（windows 分支）
+
+`windows` 分支提供 Windows 原生运行环境：Python 后端、页面服务、PostgreSQL 和 Neo4j Community。需要 Windows x64、Python 3.10+；无需管理员权限、Docker、WSL 或虚拟机。
+
+### 启动项目
+
+1. 打开项目文件夹（本机为 `D:\code\ontology`），双击 `start.cmd`。
+2. 等待窗口显示“启动完成”。首次启动需要联网下载 Python 依赖、PostgreSQL 16、Neo4j Community 5.26 LTS 和 Java 21；启动器校验并解压数据库与 Java 便携包，初始化独立数据库并发布本体基线。
+3. 在浏览器打开 [本体管理后台（OntoStudio）](http://127.0.0.1:8080/)。启动器默认自动打开信审工作台；本体管理后台使用下面的独立页面地址。
+
+也可以在 **CMD** 中执行（项目放在其他目录时，请修改路径）：
+
+```cmd
+cd /d D:\code\ontology
+start.cmd
+```
+
+启动完成后可以关闭启动窗口，服务继续在后台运行。电脑重启后，需要再次运行 `start.cmd`。
+
+### 页面地址
+
+| 页面 | 本机地址 |
+|---|---|
+| **本体管理后台（OntoStudio）** | **[http://127.0.0.1:8080/](http://127.0.0.1:8080/)** |
+| 个人信审 Agent 工作台 | [http://127.0.0.1:8080/credit-review.html](http://127.0.0.1:8080/credit-review.html) |
+| 兼容工作台 | [http://127.0.0.1:8080/workbench.html](http://127.0.0.1:8080/workbench.html) |
+| 后端 API 文档 | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
+
+以上地址需要先启动项目，并在运行项目的同一台电脑上访问。本体管理后台和信审工作台共用后端与数据库；直接打开 `frontend/index.html` 文件不能代替启动项目。
+
+### 检查状态与停止
+
+- `status.cmd`：显示 PostgreSQL、Neo4j、后端和页面服务的运行状态；页面打不开时先运行它检查。
+- `stop.cmd`：正常关闭本项目的全部服务，保留数据库数据。
+- `scripts/setup-windows.cmd`：可提前准备首次运行所需依赖。
+- PostgreSQL 地址：`127.0.0.1:5433`；Neo4j Bolt 地址：`bolt://127.0.0.1:7687`。
+
+本地配置在 `.env.local`，默认 `GRAPH_BACKEND=neo4j`；程序包、日志和持久化数据位于 `.runtime`，均已被 Git 忽略。启动器不安装系统服务，不修改系统 PATH。重复启动复用本项目进程，端口冲突明确报错。详细使用、备份和旧环境兼容说明见 `WINDOWS_LOCAL_RUNTIME.md`。
+
+既有 `.env.local` 不会被自动覆盖。仍配置为 Nebula 的旧环境继续走旧启动路径；切换引擎前须确认数据迁移方式。原 Compose 文件仅保留为旧部署选择，Windows 原生启动不会调用它们，也不会读取或迁移其数据卷。
+
+## 项目说明
+
 当前业务结构已合并《信审本体PRD》v1.1，覆盖自然人、经销商、车辆、贷款申请单、征信报告、外部存量负债、风险评估报告、反欺诈报告和电核记录。借款人、担保人、共借人统一建模为自然人与具体贷款申请之间的角色关系。
 
 当前版本属于一期静态本体 MVP：支持人工生成、审核、发布和 ABox 同步，但不宣称已实现 CDC、事件驱动自动更新、实时推理、自动决策、Agent MCP 或正式 FIBO URI 对齐。当前范围和排除项见 `PERSONAL_CREDIT_ONTOLOGY_SCOPE.md`。
@@ -43,29 +86,9 @@ PostgreSQL 一致性快照、目录驱动字段校验、阶段性 NULL 和同步
 Windows CMD 一键启动、免安装 PostgreSQL / Neo4j、独立本地配置与数据目录见 `WINDOWS_LOCAL_RUNTIME.md`。可选 Docker Compose 的旧部署说明见 `DOCKER_RUNTIME_RELIABILITY.md`。
 发布模型、审核、数据库覆盖和图谱规模的统一统计源见 `personal_credit_release_metrics.json`；文档统计一致性由自动化测试保护。
 
-## 启动
-
-Windows 使用 CMD 一键启动，只需 Windows x64 和 Python 3.10+。数据库、Java 和 Python 服务均以普通用户进程运行，无需管理员权限、Docker、WSL 或虚拟机。
-
-```cmd
-start.cmd
-```
-
-- 也可双击根目录 `start.cmd`。首次自动准备 Python 依赖、校验并解压 PostgreSQL 16 / Neo4j Community 5.26 LTS / Java 21，初始化独立数据库并发布确定性本体基线，健康检查通过后打开工作台。
-- `stop.cmd` 正常关闭本项目服务并保留数据；`status.cmd` 显示四个服务状态；`scripts/setup-windows.cmd` 可提前准备依赖。
-- 个人信审 Agent 工作台：http://127.0.0.1:8080/credit-review.html
-- 本体建模后台：http://127.0.0.1:8080
-- 兼容工作台：http://127.0.0.1:8080/workbench.html
-- 后端 API：http://127.0.0.1:8000/docs
-- PostgreSQL：127.0.0.1:5433；Neo4j Bolt：127.0.0.1:7687。
-
-本地配置在 `.env.local`，默认 `GRAPH_BACKEND=neo4j`；程序包、日志和持久化数据位于 `.runtime`，均已被 Git 忽略。启动器不安装系统服务，不修改系统 PATH。重复启动复用本项目进程，端口冲突明确报错。详细使用、备份和旧环境兼容说明见 `WINDOWS_LOCAL_RUNTIME.md`。
-
-既有 `.env.local` 不会被自动覆盖。仍配置为 Nebula 的旧环境继续走旧启动路径；切换引擎前须确认数据迁移方式。原 Compose 文件仅保留为旧部署选择，Windows 原生启动不会调用它们，也不会读取或迁移其数据卷。
-
 ## 访问与隐私
 
-- 本地 Docker 默认使用 `MVP_AUTH_MODE=local_session`。工作台启动时调用 `POST /api/auth/session`，后端只为 loopback Host、精确允许的本机 Origin 和可信本机代理签发 15 分钟短会话；Cookie 固定为 `HttpOnly`、`SameSite=Strict`、`Path=/api`，浏览器不再读取或填写 `MVP_API_KEY`。Cookie 鉴权的写请求还会再次执行精确 Origin 校验。
+- Windows 原生启动与本地 Docker 默认使用 `MVP_AUTH_MODE=local_session`。工作台启动时调用 `POST /api/auth/session`，后端只为 loopback Host、精确允许的本机 Origin 和可信本机代理签发 15 分钟短会话；Cookie 固定为 `HttpOnly`、`SameSite=Strict`、`Path=/api`，浏览器不再读取或填写 `MVP_API_KEY`。Cookie 鉴权的写请求还会再次执行精确 Origin 校验。
 - CLI、自动化和远程部署继续支持 `X-API-Key`；远程环境应设置 `MVP_AUTH_MODE=api_key`。本地会话签名可通过独立的 `MVP_LOCAL_SESSION_SECRET` 配置；仅本地模式允许回退到 32 字节以上的 `MVP_API_KEY`。Docker 发布端口均绑定 `127.0.0.1`，不要在公网绑定下启用 `MVP_LOCAL_SESSION_TRUST_PROXY`。
 - `frontend/credit-review.html` 是个人信审业务主界面。用户可在同一案件中连续对话；后端保存最近 8 轮脱敏上下文，Planner 最多拆解为 4 个有序只读 Action，并返回逐步执行轨迹、证据链和后续写入建议。前端不生成模拟结论；所有业务写入都停在人工确认表单，确认后才调用工作流接口。
 - `frontend/workbench.html` 保留为兼容入口，继续提供 8 步信审流程的传统办理视图；本体建模后台仍通过 `frontend/live-backend.js` 对接真实服务。
@@ -90,7 +113,7 @@ curl -H "X-API-Key: <MVP_API_KEY>" http://localhost:8000/api/kg/stats
 
 下列接口除健康检查和本机会话签发外，均需有效本机会话或 `X-API-Key`。
 
-- `GET /api/health`：检查 PostgreSQL 与 NebulaGraph
+- `GET /api/health`：检查 PostgreSQL 与当前图数据库（Windows 原生环境为 Neo4j）
 - `POST /api/auth/session`：仅在 `local_session` 模式及可信本机请求下签发短期 HttpOnly Cookie；响应返回 `authenticated`、`mode` 和 `expires_at`，不返回会话值
 - `GET /api/auth/check`：无副作用地验证本机会话或 `X-API-Key`，并返回当前认证模式及会话到期时间
 - `GET /api/postgres/schema`：读取 PostgreSQL Schema
